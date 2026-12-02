@@ -1,15 +1,21 @@
 name: Build Dairy Manager Android APK
 
 on:
-  
   workflow_dispatch:
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/kivy/buildozer:latest
+      options: --user root
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Fix workspace git safe.directory
+        run: git config --global --add safe.directory /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
 
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
@@ -17,15 +23,14 @@ jobs:
           path: .buildozer-global
           key: buildozer-global-${{ hashFiles('buildozer.spec') }}
 
-      - name: Build Android APK with Buildozer
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
-        with:
-          command: buildozer android debug
-          buildozer_version: stable
+      - name: Build Android APK
+        run: |
+          mkdir -p .buildozer-global
+          ln -sfn "$(pwd)/.buildozer-global" /root/.buildozer
+          buildozer -v android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: DairyManager-APK
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
