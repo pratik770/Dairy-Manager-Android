@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Fix workspace git safe.directory
-        run: git config --global --add safe.directory /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
@@ -25,9 +25,10 @@ jobs:
 
       - name: Build Android APK
         run: |
-          mkdir -p .buildozer-global
-          ln -sfn "$(pwd)/.buildozer-global" /root/.buildozer
-          buildozer -v android debug
+          mkdir -p .buildozer-global "$HOME"
+          rm -rf "$HOME/.buildozer"
+          ln -sfn "$(pwd)/.buildozer-global" "$HOME/.buildozer"
+          yes | buildozer -v android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
