@@ -37,10 +37,14 @@ private val TAB_SPECS = listOf(
 )
 
 @Composable
-fun DairyManagerScreen(db: DairyDatabase) {
+fun DairyManagerScreen(
+    db: DairyDatabase,
+    onRequestExport: (kind: String, suggestedName: String, onDone: (String) -> Unit) -> Unit = { _, _, _ -> }
+) {
     var activeTab by remember { mutableIntStateOf(0) }
     var snapshot by remember { mutableStateOf(db.loadDashboardSnapshot()) }
     var ledgerRefreshTick by remember { mutableIntStateOf(0) }
+    var exportStatusMsg by remember { mutableStateOf<String?>(null) }
 
     val selected = remember {
         mutableStateMapOf(
@@ -89,6 +93,7 @@ fun DairyManagerScreen(db: DairyDatabase) {
     var itemPickerMode by remember { mutableStateOf<String?>(null) }
     var personPickerSpec by remember { mutableStateOf<Pair<String, String>?>(null) }
     var addPersonSpec by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editCustomerUid by remember { mutableStateOf<String?>(null) }
     var editEmpLabel by remember { mutableStateOf<String?>(null) }
     var showAddItemModal by remember { mutableStateOf(false) }
     var editRateItemName by remember { mutableStateOf<String?>(null) }
@@ -426,6 +431,44 @@ fun DairyManagerScreen(db: DairyDatabase) {
                                 bgColor = accent,
                                 modifier = Modifier.width(84.dp),
                                 onClick = { addPersonSpec = (if (isCust) "customer" else "employee") to "ledger" }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ActionButton(
+                                text = "Export .DB",
+                                bgColor = Color(0xFF0F756E),
+                                height = 34.dp,
+                                fontSize = 12,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onRequestExport("db", "dairy_business.db") { msg ->
+                                        exportStatusMsg = msg
+                                    }
+                                }
+                            )
+                            ActionButton(
+                                text = "Export .JSON",
+                                bgColor = Color(0xFF1E40AF),
+                                height = 34.dp,
+                                fontSize = 12,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onRequestExport("json", "dairy_business_export.json") { msg ->
+                                        exportStatusMsg = msg
+                                    }
+                                }
+                            )
+                        }
+                        exportStatusMsg?.let { msg ->
+                            BadgeBox(
+                                text = msg,
+                                bgColor = Color(0xFFFEF3C7),
+                                fgColor = Color(0xFF92400E),
+                                modifier = Modifier.fillMaxWidth().height(28.dp),
+                                fontSize = 12
                             )
                         }
                         BadgeBox(
@@ -1019,6 +1062,49 @@ fun DairyManagerScreen(db: DairyDatabase) {
         }
     }
 
+    editCustomerUid?.let { uid ->
+        val cust = remember(uid) { db.getCustomerByUid(uid) }
+        if (cust != null) {
+            var nm by remember(cust) { mutableStateOf(cust.name) }
+            var ph by remember(cust) { mutableStateOf(cust.phone) }
+            var ad by remember(cust) { mutableStateOf(cust.address) }
+            ModalCard(title = "Edit: ${cust.uniqueId}", bgColor = Color(0xFFEFFCFB), onDismiss = { editCustomerUid = null }) {
+                StyledField(value = nm, onValueChange = { nm = it }, placeholder = "Full Name (Required)")
+                StyledField(value = ph, onValueChange = { ph = it }, placeholder = "Phone Number")
+                StyledField(value = ad, onValueChange = { ad = it }, placeholder = "Address")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton(
+                        text = "Save Info",
+                        bgColor = Color(0xFF0F756E),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (nm.trim().isEmpty()) return@ActionButton
+                            val updated = db.updateCustomerDetails(cust.uniqueId, nm, ph, ad)
+                            if (updated != null) {
+                                val newLbl = "${updated.uniqueId} - ${updated.name}"
+                                if (saleCustBtnText.startsWith(updated.uniqueId)) {
+                                    val (_, _, netDue) = db.getCustomerBalance(newLbl)
+                                    val dueTxt = if (netDue > 0.0) "Due: Rs.${Formatters.g(netDue)}" else "No Due"
+                                    saleCustBtnText = "$newLbl ($dueTxt)"
+                                }
+                                if (payParty.startsWith(updated.uniqueId)) {
+                                    payParty = newLbl
+                                    val (_, _, netDue) = db.getCustomerBalance(newLbl)
+                                    payDueBanner = "$newLbl | Current Due: Rs.${Formatters.g(netDue)}"
+                                }
+                            }
+                            ledgerRefreshTick++
+                            editCustomerUid = null
+                        }
+                    )
+                    ActionButton(text = "Cancel", bgColor = Color(0xFF475569), modifier = Modifier.weight(1f), onClick = { editCustomerUid = null })
+                }
+            }
+        } else {
+            LaunchedEffect(uid) { editCustomerUid = null }
+        }
+    }
+
     editEmpLabel?.let { rawLbl ->
         val emp = db.getEmployeeByLabel(rawLbl)
         if (emp == null) {
@@ -1060,10 +1146,11 @@ fun DairyManagerScreen(db: DairyDatabase) {
     ledgerDetailPayload?.let { payload ->
         if (payload.isNotEmpty() && payload[0] == "cust") {
             val uid = payload[1] as String
-            val name = payload[2] as String
-            val phone = payload[3] as String
-            val addr = payload[4] as String
-            val hist = remember { db.getCustomerFullHistory(uid, name) }
+            val freshCust = remember(uid, ledgerRefreshTick) { db.getCustomerByUid(uid) }
+            val name = freshCust?.name ?: (payload[2] as String)
+            val phone = freshCust?.phone ?: (payload[3] as String)
+            val addr = freshCust?.address ?: (payload[4] as String)
+            val hist = remember(uid, name, ledgerRefreshTick) { db.getCustomerFullHistory(uid, name) }
             ModalCard(title = "$uid - $name", bgColor = Color(0xFFEFFCFB), onDismiss = { ledgerDetailPayload = null }) {
                 Text(
                     text = "Phone: ${phone.ifEmpty { "-" }}  |  Address: ${addr.ifEmpty { "-" }}\n" +
@@ -1076,7 +1163,18 @@ fun DairyManagerScreen(db: DairyDatabase) {
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     itemsIndexed(lines) { i, line -> ListRowSurface(text = line, index = i, onClick = null) }
                 }
-                ActionButton(text = "Close", bgColor = Color(0xFF475569), onClick = { ledgerDetailPayload = null })
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton(
+                        text = "Edit Info",
+                        bgColor = Color(0xFF0F756E),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            ledgerDetailPayload = null
+                            editCustomerUid = uid
+                        }
+                    )
+                    ActionButton(text = "Close", bgColor = Color(0xFF475569), modifier = Modifier.weight(1f), onClick = { ledgerDetailPayload = null })
+                }
             }
         } else if (payload.isNotEmpty() && payload[0] == "emp") {
             val uid = payload[1] as String
