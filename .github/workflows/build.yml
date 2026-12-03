@@ -17,11 +17,6 @@ jobs:
       - name: Fix workspace git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Install OpenGL development libraries
-        run: |
-          apt-get update -y
-          apt-get install -y --no-install-recommends libgl1-mesa-dev libgles2-mesa-dev
-
       - name: Use Cython 3-compatible Kivy source in buildozer.spec
         run: |
           python3 - <<'EOF'
@@ -39,15 +34,22 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer-global
-          key: buildozer-global-v5-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-global-v6-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-global-v5-
+            buildozer-global-v6-
 
       - name: Build Android APK
         timeout-minutes: 30
         env:
           KIVY_GRAPHICS: gles
+          USE_GLES2: "1"
+          USE_SDL2: "1"
         run: |
+          apt-get update -y
+          apt-get install -y --no-install-recommends libgl1-mesa-dev libgles2-mesa-dev libgl1
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libGL.so ] && [ -e /usr/lib/x86_64-linux-gnu/libGL.so.1 ]; then
+            ln -sfn /usr/lib/x86_64-linux-gnu/libGL.so.1 /usr/lib/x86_64-linux-gnu/libGL.so
+          fi
           mkdir -p .buildozer-global "$HOME"
           rm -rf "$HOME/.buildozer"
           ln -sfn "$(pwd)/.buildozer-global" "$HOME/.buildozer"
