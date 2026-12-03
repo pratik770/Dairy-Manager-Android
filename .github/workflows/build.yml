@@ -21,9 +21,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer-global
-          key: buildozer-global-v2-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-global-v3-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-global-v2-
+            buildozer-global-v3-
 
       - name: Build Android APK
         timeout-minutes: 30
@@ -31,6 +31,8 @@ jobs:
           mkdir -p .buildozer-global "$HOME"
           rm -rf "$HOME/.buildozer"
           ln -sfn "$(pwd)/.buildozer-global" "$HOME/.buildozer"
+          /home/user/.venv/bin/python -m pip install --upgrade "cython==3.0.11"
+          rm -rf .buildozer/android/platform/build-*/build/other_builds/kivy-sdl2
           set -o pipefail
           yes | buildozer -v android debug > build.log 2>&1 || {
             echo "=== LAST 80 LINES OF BUILD LOG ==="
