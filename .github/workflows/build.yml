@@ -17,13 +17,26 @@ jobs:
       - name: Fix workspace git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Use Cython 3-compatible Kivy source in buildozer.spec
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          spec_path = Path("buildozer.spec")
+          text = spec_path.read_text(encoding="utf-8")
+          text = text.replace(
+              "requirements = python3,kivy==2.3.0,sqlite3",
+              "requirements = python3,https://github.com/kivy/kivy/archive/refs/heads/master.zip,sqlite3",
+          )
+          spec_path.write_text(text, encoding="utf-8")
+          EOF
+
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
         with:
           path: .buildozer-global
-          key: buildozer-global-v3-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-global-v4-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-global-v3-
+            buildozer-global-v4-
 
       - name: Build Android APK
         timeout-minutes: 30
@@ -32,7 +45,7 @@ jobs:
           rm -rf "$HOME/.buildozer"
           ln -sfn "$(pwd)/.buildozer-global" "$HOME/.buildozer"
           /home/user/.venv/bin/python -m pip install --upgrade "cython==3.0.11"
-          rm -rf .buildozer/android/platform/build-*/build/other_builds/kivy-sdl2
+          rm -rf .buildozer/android/platform/build-*
           set -o pipefail
           yes | buildozer -v android debug > build.log 2>&1 || {
             echo "=== LAST 80 LINES OF BUILD LOG ==="
