@@ -1,7 +1,8 @@
 name: Build Android APK (Kotlin)
 
 on:
-  
+  push:
+    branches: [ "**" ]
   workflow_dispatch:
 
 jobs:
@@ -27,8 +28,21 @@ jobs:
           fi
           chmod +x ./gradlew
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Assemble Debug APK (with retry on 429 / transient network errors)
+        run: |
+          set -e
+          attempt=1
+          max_attempts=5
+          until ./gradlew assembleDebug --stacktrace; do
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Gradle build failed after $max_attempts attempts."
+              exit 1
+            fi
+            sleep_sec=$((attempt * 15))
+            echo "Attempt $attempt failed (possible Maven Central 429 rate limit). Retrying in ${sleep_sec}s..."
+            attempt=$((attempt + 1))
+            sleep "$sleep_sec"
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
