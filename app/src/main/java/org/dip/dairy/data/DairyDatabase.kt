@@ -1,9 +1,15 @@
 package org.dip.dairy.data
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -81,7 +87,7 @@ object Formatters {
         SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
 }
 
-class DairyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
+class DairyDatabase(private val context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
 
     companion object {
         const val DB_NAME = "dairy_business.db"
@@ -93,6 +99,18 @@ class DairyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             ItemRecord("Yogurt", "Liters", 0.0),
             ItemRecord("Paneer", "Kg", 0.0),
             ItemRecord("Churpi", "Kg", 0.0)
+        )
+        private val EXPORT_TABLES = listOf(
+            "units",
+            "items",
+            "customers",
+            "employees",
+            "production",
+            "inventory",
+            "inventory_logs",
+            "sales",
+            "payments",
+            "salary"
         )
     }
 
@@ -290,6 +308,33 @@ class DairyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             return CustomerRecord(uid, cleanName, cleanPhone, cleanAddr)
         } finally {
             db.endTransaction()
+        }
+    }
+
+    fun updateCustomerDetails(uid: String, name: String, phone: String, address: String): CustomerRecord? {
+        val cleanName = Formatters.titleCase(name)
+        if (cleanName.isEmpty()) return null
+        val cleanPhone = phone.trim()
+        val cleanAddr = Formatters.titleCase(address)
+        writableDatabase.execSQL(
+            "UPDATE customers SET name = ?, phone = ?, address = ? WHERE unique_id = ?",
+            arrayOf(cleanName, cleanPhone, cleanAddr, uid)
+        )
+        return CustomerRecord(uid, cleanName, cleanPhone, cleanAddr)
+    }
+
+    fun getCustomerByUid(uid: String): CustomerRecord? {
+        readableDatabase.rawQuery(
+            "SELECT unique_id, name, phone, address FROM customers WHERE unique_id = ?",
+            arrayOf(uid.trim())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return CustomerRecord(
+                uniqueId = c.getString(0) ?: "",
+                name = c.getString(1) ?: "",
+                phone = c.getString(2) ?: "",
+                address = c.getString(3) ?: ""
+            )
         }
     }
 
@@ -784,6 +829,58 @@ class DairyDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
         } finally {
             db.endTransaction()
         }
+    }
+
+    // ---------------- EXPORT ----------------
+    fun exportDatabaseToUri(resolver: ContentResolver, destUri: Uri): String {
+        val db = writableDatabase
+        db.rawQuery("PRAGMA wal_checkpoint(FULL);", null).use { it.moveToFirst() }
+        val dbFile: File = context.getDatabasePath(DB_NAME)
+        if (!dbFile.exists()) return "Database file not found."
+        resolver.openOutputStream(destUri)?.use { out ->
+            FileInputStream(dbFile).use { input ->
+                input.copyTo(out)
+            }
+            out.flush()
+        } ?: return "Could not open destination file."
+        return "Exported SQLite DB (${Formatters.c0(dbFile.length().toDouble())} bytes)."
+    }
+
+    fun exportJsonToUri(resolver: ContentResolver, destUri: Uri): String {
+        val db = readableDatabase
+        val root = JSONObject().apply {
+            put("exported_at", Formatters.nowTimestamp())
+            put("package", "org.dip.dairy")
+        }
+        val tablesObj = JSONObject()
+        for (tbl in EXPORT_TABLES) {
+            val arr = JSONArray()
+            db.rawQuery("SELECT * FROM $tbl", null).use { c ->
+                val colCount = c.columnCount
+                while (c.moveToNext()) {
+                    val rowObj = JSONObject()
+                    for (idx in 0 until colCount) {
+                        val colName = c.getColumnName(idx)
+                        when (c.getType(idx)) {
+                            android.database.Cursor.FIELD_TYPE_NULL -> rowObj.put(colName, JSONObject.NULL)
+                            android.database.Cursor.FIELD_TYPE_INTEGER -> rowObj.put(colName, c.getLong(idx))
+                            android.database.Cursor.FIELD_TYPE_FLOAT -> rowObj.put(colName, c.getDouble(idx))
+                            android.database.Cursor.FIELD_TYPE_STRING -> rowObj.put(colName, c.getString(idx))
+                            else -> rowObj.put(colName, c.getString(idx))
+                        }
+                    }
+                    arr.put(rowObj)
+                }
+            }
+            tablesObj.put(tbl, arr)
+        }
+        root.put("tables", tablesObj)
+        val jsonBytes = root.toString(2).toByteArray(Charsets.UTF_8)
+        resolver.openOutputStream(destUri)?.use { out ->
+            out.write(jsonBytes)
+            out.flush()
+        } ?: return "Could not open destination file."
+        return "Exported JSON backup (${Formatters.c0(jsonBytes.size.toDouble())} bytes)."
     }
 
     fun loadDashboardSnapshot(): DashboardSnapshot {
