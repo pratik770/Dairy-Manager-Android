@@ -21,14 +21,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer-global
-          key: buildozer-global-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-global-v2-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-global-v2-
 
       - name: Build Android APK
+        timeout-minutes: 30
         run: |
           mkdir -p .buildozer-global "$HOME"
           rm -rf "$HOME/.buildozer"
           ln -sfn "$(pwd)/.buildozer-global" "$HOME/.buildozer"
-          yes | buildozer -v android debug
+          set -o pipefail
+          yes | buildozer -v android debug > build.log 2>&1 || {
+            echo "=== LAST 80 LINES OF BUILD LOG ==="
+            tail -n 80 build.log
+            echo "=== MATCHING ERROR / KILLED LINES ==="
+            grep -iE "error|exception|failed|killed|no space|command failed" build.log | tail -n 30
+            exit 1
+          }
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
